@@ -43,10 +43,12 @@ Item {
   // keystrokes used to go to the previous window. A focus grab asks Hyprland
   // to route the keyboard to the window outright, and clearing it (a click
   // anywhere else) drops the request again.
+  onKeyboardFocusRequestedChanged: { console.log("[kbfocus]", Date.now(), "root.requested =", keyboardFocusRequested, "window =", keyboardFocusWindow); console.trace() } // TEMP kbfocus
   HyprlandFocusGrab {
     active: root.keyboardFocusRequested
     windows: root.keyboardFocusWindow ? [root.keyboardFocusWindow] : desktopVariants.instances
-    onCleared: root.keyboardFocusRequested = false
+    onActiveChanged: console.log("[kbfocus]", Date.now(), "grab.active =", active) // TEMP kbfocus
+    onCleared: { console.log("[kbfocus]", Date.now(), "grab CLEARED by compositor"); root.keyboardFocusRequested = false } // TEMP kbfocus (log only)
   }
   readonly property string autoHideMode: (root.appearance && root.appearance.auto_hide_mode) ? root.appearance.auto_hide_mode : "tiled"
   property bool menuOpenRequested: false
@@ -1073,8 +1075,14 @@ Item {
         color: "transparent"
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "omarchy-desktop-widgets"
-        WlrLayershell.layer: (root.overlayActive || root.preferencesOpen || root.keyboardFocusRequested) ? WlrLayer.Overlay : WlrLayer.Bottom
-        WlrLayershell.keyboardFocus: (root.overlayActive || root.preferencesOpen || root.keyboardFocusRequested) ? WlrKeyboardFocus.OnDemand : ((!desktopWindow.hasOpenWindows && root.selectorOpen) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
+        // A widget that names its window (keyboardFocusWindow) only raises that
+        // one. Raising every monitor's window mapped the hidden ones as
+        // keyboard-interactive overlays, Hyprland focused one of them, and that
+        // cleared the focus grab (which only allows the named window).
+        readonly property bool keyboardFocusHere: root.keyboardFocusRequested
+          && (root.keyboardFocusWindow === null || root.keyboardFocusWindow === desktopWindow)
+        WlrLayershell.layer: (root.overlayActive || root.preferencesOpen || desktopWindow.keyboardFocusHere) ? WlrLayer.Overlay : WlrLayer.Bottom
+        WlrLayershell.keyboardFocus: (root.overlayActive || root.preferencesOpen || desktopWindow.keyboardFocusHere) ? WlrKeyboardFocus.OnDemand : ((!desktopWindow.hasOpenWindows && root.selectorOpen) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
 
         Shortcut {
           sequence: "Escape"
@@ -1143,7 +1151,7 @@ Item {
         // never re-map.
         readonly property bool needsSurface: !desktopWindow.isAutoHidden
           || widgetContainer.shouldShow || widgetContainer.opacity > 0
-          || root.overlayActive || root.preferencesOpen || root.keyboardFocusRequested
+          || root.overlayActive || root.preferencesOpen || desktopWindow.keyboardFocusHere
           || desktopContextMenu.isOpen || root.menuOpenRequested
           || root.profileNoticeVisible
 

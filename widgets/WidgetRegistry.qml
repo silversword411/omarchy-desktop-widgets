@@ -104,6 +104,15 @@ QtObject {
       componentUrl: Qt.resolvedUrl("WeatherWidget.qml")
     },
     {
+      id: "weather_graph",
+      name: "Weather Graph",
+      category: "Glance",
+      icon: "\uf201",
+      badge: "7-Day",
+      description: "Week of daily lows and highs as a band shaded from light blue (cold) to red (hot), with a bar per day for the chance of precipitation.",
+      componentUrl: Qt.resolvedUrl("weather-graph/WeatherGraphWidget.qml")
+    },
+    {
       id: "app_launcher",
       name: "App Launcher Grid",
       category: "Productivity",

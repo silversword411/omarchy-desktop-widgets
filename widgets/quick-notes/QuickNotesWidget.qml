@@ -186,7 +186,9 @@ WidgetCard {
     overlayInputFocused
   )
 
+  Window.onActiveChanged: console.log("[kbfocus]", Date.now(), "notes window.active =", Window.active, "screen =", (notesWidgetRoot.QsWindow.window && notesWidgetRoot.QsWindow.window.screen) ? notesWidgetRoot.QsWindow.window.screen.name : "?") // TEMP kbfocus
   onHasInputFocusChanged: {
+    console.log("[kbfocus]", Date.now(), "notes hasInputFocus =", hasInputFocus) // TEMP kbfocus
     if (rootRef && "keyboardFocusRequested" in rootRef) {
       if ("keyboardFocusWindow" in rootRef) rootRef.keyboardFocusWindow = hasInputFocus ? notesWidgetRoot.QsWindow.window : null
       rootRef.keyboardFocusRequested = hasInputFocus
@@ -948,6 +950,7 @@ WidgetCard {
 
             TextInput {
               id: taskInput
+              onActiveFocusChanged: console.log("[kbfocus]", Date.now(), "taskInput.activeFocus =", activeFocus, "focus =", focus) // TEMP kbfocus
               anchors.fill: parent
               verticalAlignment: TextInput.AlignVCenter
               font.family: Style.font.family
@@ -1362,6 +1365,7 @@ WidgetCard {
 
           TextEdit {
             id: scratchpadEdit
+            onActiveFocusChanged: console.log("[kbfocus]", Date.now(), "scratchpadEdit.activeFocus =", activeFocus, "focus =", focus) // TEMP kbfocus
             width: scratchpadFlickable.width
             font.family: Style.font.family
             font.pixelSize: 12
