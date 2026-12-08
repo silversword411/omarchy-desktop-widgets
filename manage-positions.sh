@@ -394,14 +394,31 @@ def read_state_file():
     # atomically, so it is damaged rather than mid-write. Keep it aside for
     # recovery and start from the defaults, instead of failing every action
     # (including the resets) until someone deletes it by hand.
-    aside = "%s.corrupt-%s" % (STATE_FILE, time.strftime('%Y%m%d-%H%M%S'))
+    #
+    # Dialog actions get here without the state lock. Take it for the rename
+    # and read once more under it: a writer may have replaced the file since
+    # the last failed read, and that valid file must not be the one set aside.
+    own_lock = None if _state_lock_held else lock_state()
     try:
-        os.replace(STATE_FILE, aside)
-        sys.stderr.write("manage-positions: %s was unreadable; moved it to %s\n" % (STATE_FILE, aside))
-    except Exception:
-        sys.stderr.write("manage-positions: could not read %s; leaving it untouched\n" % STATE_FILE)
-        sys.exit(1)
-    return None
+        if own_lock is not None:
+            try:
+                with open(STATE_FILE, 'r') as f:
+                    return json.load(f)
+            except FileNotFoundError:
+                return None
+            except Exception:
+                pass
+        aside = "%s.corrupt-%s" % (STATE_FILE, time.strftime('%Y%m%d-%H%M%S'))
+        try:
+            os.replace(STATE_FILE, aside)
+            sys.stderr.write("manage-positions: %s was unreadable; moved it to %s\n" % (STATE_FILE, aside))
+        except Exception:
+            sys.stderr.write("manage-positions: could not read %s; leaving it untouched\n" % STATE_FILE)
+            sys.exit(1)
+        return None
+    finally:
+        if own_lock is not None:
+            unlock_state(own_lock)
 
 def load_settings(persist=True):
     data = None
@@ -517,13 +534,24 @@ def save_settings(data):
 # picks a file, or every widget save queues up behind them.
 DIALOG_ACTIONS = {'save_profile_dialog', 'export_profile', 'import_profile', 'pick_widget_dialog'}
 
+# True while this process holds the state lock. flock is per open file, so
+# taking it a second time from here would wait on ourselves forever.
+_state_lock_held = False
+
 def lock_state():
     # Every widget saves through this script, and a shell restart starts them
     # all at once; serialize the read-modify-write so no update is lost.
+    global _state_lock_held
     os.makedirs(STATE_DIR, exist_ok=True)
     lock_file = open(os.path.join(STATE_DIR, '.dagyr.desktop-widgets.lock'), 'w')
     fcntl.flock(lock_file, fcntl.LOCK_EX)
+    _state_lock_held = True
     return lock_file
+
+def unlock_state(lock_file):
+    global _state_lock_held
+    _state_lock_held = False
+    lock_file.close()
 
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else 'load'
