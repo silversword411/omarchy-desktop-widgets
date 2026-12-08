@@ -376,9 +376,6 @@ def save_data(data):
     except Exception as e:
         sys.stderr.write(f"Error saving data: {e}\n")
 
-# Actions that never touch todos skip the Obsidian import
-DIALOG_FREE_ACTIONS = {"save_scratchpad", "add_command", "edit_command", "delete_command", "save_logging", "save_tags"}
-
 LOCK_FILE = os.path.join(STATE_DIR, "notes.lock")
 
 def main():
@@ -392,10 +389,11 @@ def main():
     data = load_data()
 
     # Two-way sync: pick up anything changed in the Obsidian note before
-    # acting, so an action never overwrites an edit made there.
-    if action in ("load", "import_obsidian") or action not in DIALOG_FREE_ACTIONS:
-        if import_obsidian(data):
-            save_data(data)
+    # acting, so an action never overwrites an edit made there. This covers
+    # the actions that leave todos alone too (scratchpad, snippets, tags,
+    # logging): their save_data() still rewrites the task note from our todos.
+    if import_obsidian(data):
+        save_data(data)
     if action == "import_obsidian":
         print(json.dumps({"status": "imported", "todos": data.get("todos", []), "tags": clean_tags(data.get("tags")) or DEFAULT_TAGS}))
         return
