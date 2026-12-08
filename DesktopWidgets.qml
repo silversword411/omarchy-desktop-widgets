@@ -575,9 +575,9 @@ Item {
     var screens = Quickshell.screens
     var isMulti = screens && screens.length > 1
     if (monitorName) {
-      // A single screen uses the global layout: pass no monitor name, only the
-      // size, so the preset is applied to the lists that screen actually reads.
-      switchProfileProc.command = [root.manageScriptPath, "switch_profile", name, isMulti ? monitorName : "", Math.round(monitorWidth || 0).toString(), Math.round(monitorHeight || 0).toString()]
+      // A single screen reads the global layout: "single" makes the script copy
+      // the preset's saved layout for this screen into those global lists.
+      switchProfileProc.command = [root.manageScriptPath, "switch_profile", name, monitorName, Math.round(monitorWidth || 0).toString(), Math.round(monitorHeight || 0).toString(), isMulti ? "multi" : "single"]
     } else {
       switchProfileProc.command = [root.manageScriptPath, "switch_profile", name]
     }

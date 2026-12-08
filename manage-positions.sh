@@ -802,6 +802,11 @@ def main():
         target_monitor = (sys.argv[3] or None) if len(sys.argv) >= 4 else None
         target_monitor_width = int(sys.argv[4]) if len(sys.argv) >= 5 and str(sys.argv[4]).lstrip('-').isdigit() else 0
         target_monitor_height = int(sys.argv[5]) if len(sys.argv) >= 6 and str(sys.argv[5]).lstrip('-').isdigit() else 0
+        # "single": target_monitor is the only connected screen. It renders from
+        # the global lists, so its saved layout is copied there instead.
+        single_monitor = None
+        if len(sys.argv) >= 7 and sys.argv[6] == 'single':
+            single_monitor, target_monitor = target_monitor, None
         profs = settings.get('layout_profiles', {})
         if target_name in profs:
             prof = profs[target_name]
@@ -832,11 +837,20 @@ def main():
             else:
                 # Single-monitor layouts live in the global lists. Built-in
                 # presets are still fitted to the screen when its size is given.
-                if isinstance(prof.get('monitor_positions'), dict):
+                prof_mp = prof.get('monitor_positions')
+                prof_mew = prof.get('monitor_enabled_widgets')
+                if isinstance(prof_mp, dict):
                     settings['positions'] = copy.deepcopy(prof.get('positions', {}))
+                    # The preset's layout for this screen wins over its global
+                    # one; widgets it never placed here keep the global spot.
+                    if single_monitor and isinstance(prof_mp.get(single_monitor), dict):
+                        settings['positions'].update(copy.deepcopy(prof_mp[single_monitor]))
                 else:
                     settings['positions'] = adapt_positions_to_monitor(prof.get('positions', {}), target_monitor_width, target_monitor_height)
-                settings['enabled_widgets'] = list(prof.get('enabled_widgets', DEFAULT_ENABLED))
+                if single_monitor and isinstance(prof_mew, dict) and isinstance(prof_mew.get(single_monitor), list):
+                    settings['enabled_widgets'] = list(prof_mew[single_monitor])
+                else:
+                    settings['enabled_widgets'] = list(prof.get('enabled_widgets', DEFAULT_ENABLED))
             if 'widget_settings' in prof and isinstance(prof['widget_settings'], dict):
                 if 'widget_settings' not in settings or not isinstance(settings['widget_settings'], dict):
                     settings['widget_settings'] = {}
@@ -867,6 +881,13 @@ def main():
                     settings['monitor_positions'] = copy.deepcopy(prof['monitor_positions'])
                 else:
                     settings['monitor_positions'] = {}
+                # This screen's layout now lives in the global lists, where
+                # single-screen edits are written. Keeping its own entry too
+                # would let the stale copy win the next time the preset is
+                # saved and applied.
+                if single_monitor:
+                    settings['monitor_positions'].pop(single_monitor, None)
+                    settings['monitor_enabled_widgets'].pop(single_monitor, None)
             save_settings(settings)
             print(json.dumps({
                 "status": "profile_switched",
