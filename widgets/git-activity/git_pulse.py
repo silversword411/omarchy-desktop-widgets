@@ -25,6 +25,7 @@ NETWORK_TTL = 300
 # Retry delay after a failed GitHub or remote fetch (offline, rate limited)
 FAIL_RETRY_TTL = 30
 
+LEGACY_CONFIG = os.path.expanduser('~/.config/omarchy/plugins/dagyr.desktop-widgets/settings.json')
 STATE_LOCK = os.path.join(STATE_DIR, '.dagyr.desktop-widgets.lock')
 
 def read_state():
@@ -39,8 +40,19 @@ def read_state():
     except Exception:
         return None
 
+def read_legacy():
+    """Settings from the pre-state-file config, or {} when there are none."""
+    try:
+        with open(LEGACY_CONFIG, 'r') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
 def load_settings():
-    return read_state() or {}
+    if os.path.exists(STATE_FILE):
+        return read_state() or {}
+    return read_legacy()
 
 def update_settings(mutate):
     # The state file is shared with manage-positions.sh and the other widgets:
@@ -54,6 +66,10 @@ def update_settings(mutate):
             fresh = read_state()
             if fresh is None:
                 return False
+            # The first write creates the state file, and from then on nobody
+            # reads the legacy config: carry its settings over, not just our key.
+            if not os.path.exists(STATE_FILE):
+                fresh = read_legacy()
             mutate(fresh)
             fd, tmp_path = tempfile.mkstemp(prefix='.dagyr.desktop-widgets.', suffix='.json', dir=STATE_DIR)
             with os.fdopen(fd, 'w') as f:
