@@ -2653,6 +2653,15 @@ WidgetCard {
               color: notesWidgetRoot.fgTint(0.5)
               wrapMode: Text.WordWrap
             }
+            Text {
+              Layout.fillWidth: true
+              visible: QuickNotesStore.obsidianConflict && notesWidgetRoot.loggingConfig.obsidian_enabled === true
+              text: "Not syncing: this folder already has a \"" + notesWidgetRoot.tasksNoteName + "\" that Quick Notes did not create. Move or rename it to start syncing."
+              font.family: Style.font.family
+              font.pixelSize: 9
+              color: Commons.Color.urgent
+              wrapMode: Text.WordWrap
+            }
           }
           LogToggle {
             checked: notesWidgetRoot.loggingConfig.obsidian_enabled === true

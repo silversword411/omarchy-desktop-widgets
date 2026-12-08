@@ -22,6 +22,9 @@ Singleton {
   ]
   property var loggingConfig: ({ obsidian_enabled: false, obsidian_folder: "", event_log_enabled: false })
   property string tasksNoteName: "Quick Notes Tasks.md"
+  // The Obsidian folder already has a note with that name that is not ours;
+  // it is left alone and nothing syncs until it is moved or renamed.
+  property bool obsidianConflict: false
   property string logNoteName: "Quick Notes Log.md"
 
   readonly property string notesManagerPath: Qt.resolvedUrl("notes_manager.py").toString().replace(/^file:\/\//, "")
@@ -59,6 +62,7 @@ Singleton {
           if (res.commands !== undefined) store.commandsList = res.commands
           if (res.logging !== undefined) store.loggingConfig = res.logging
           if (res.tasks_note !== undefined) store.tasksNoteName = res.tasks_note
+          if (res.obsidian_conflict !== undefined) store.obsidianConflict = res.obsidian_conflict === true
           if (res.log_note !== undefined) store.logNoteName = res.log_note
           if (res.tags !== undefined && res.tags.length > 0) store.tagsList = res.tags
         } catch (e) {}

@@ -135,11 +135,31 @@ def obsidian_note_path(data):
     folder = obsidian_folder(cfg)
     return os.path.join(folder, TASKS_NOTE) if folder else ""
 
+def note_is_ours(content):
+    return "source: omarchy-quick-notes" in content or TASKS_NOTE_HEADER in content
+
+def obsidian_conflict(data):
+    """True when the folder already holds a note under our file name that we
+    did not write (no ownership marker), or cannot read. Such a note is never
+    replaced. An empty file has nothing to lose and is taken over."""
+    path = obsidian_note_path(data)
+    if not path or not os.path.exists(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
+    except Exception:
+        return True
+    return bool(content.strip()) and not note_is_ours(content)
+
 def write_obsidian(data):
     """Rewrite the task note, only when its content would change, so the
     widget's file watcher is not poked for nothing."""
     path = obsidian_note_path(data)
     if not path:
+        return
+    if obsidian_conflict(data):
+        sys.stderr.write(f"Not replacing {path}: it was not written by Quick Notes\n")
         return
     try:
         content = render_obsidian(data)
@@ -202,7 +222,7 @@ def import_obsidian(data):
             content = f.read()
     except Exception:
         return False
-    if "source: omarchy-quick-notes" not in content and TASKS_NOTE_HEADER not in content:
+    if not note_is_ours(content):
         # Not our note (or half written): never wipe the list on that basis.
         return False
 
@@ -431,7 +451,7 @@ def main():
     if import_obsidian(data):
         save_data(data)
     if action == "import_obsidian":
-        print(json.dumps({"status": "imported", "todos": data.get("todos", []), "tags": clean_tags(data.get("tags")) or DEFAULT_TAGS}))
+        print(json.dumps({"status": "imported", "todos": data.get("todos", []), "tags": clean_tags(data.get("tags")) or DEFAULT_TAGS, "obsidian_conflict": obsidian_conflict(data)}))
         return
 
     if action == "add_todo" and len(sys.argv) >= 3:
@@ -592,7 +612,7 @@ def main():
             cfg = clean_logging(data.get("logging"))
         data["logging"] = cfg
         save_data(data)
-        print(json.dumps({"status": "logging_saved", "logging": cfg}))
+        print(json.dumps({"status": "logging_saved", "logging": cfg, "obsidian_conflict": obsidian_conflict(data)}))
         return
 
     elif action == "clear_completed":
@@ -670,6 +690,7 @@ def main():
         "tags": clean_tags(data.get("tags")) or DEFAULT_TAGS,
         "logging": clean_logging(data.get("logging")),
         "tasks_note": TASKS_NOTE,
+        "obsidian_conflict": obsidian_conflict(data),
         "log_note": LOG_NOTE
     }))
 
