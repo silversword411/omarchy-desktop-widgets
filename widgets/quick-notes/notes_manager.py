@@ -575,7 +575,9 @@ def main():
         content = sys.argv[2]
         data["scratchpad"] = content
         save_data(data)
-        print(json.dumps({"status": "saved_scratchpad"}))
+        # The text goes back so the shared store, and through it the copies on
+        # the other monitors, hold what was just saved.
+        print(json.dumps({"status": "saved_scratchpad", "scratchpad": content}))
         return
 
     elif action == "add_command" and len(sys.argv) >= 4:

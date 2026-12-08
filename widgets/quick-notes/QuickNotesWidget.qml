@@ -1385,6 +1385,10 @@ WidgetCard {
             }
 
             onTextChanged: {
+              // Text synced in from the shared store is already saved. Saving
+              // it again from this copy could land after, and overwrite, a
+              // newer edit made on another monitor.
+              if (text === notesWidgetRoot.scratchpadText) return
               notesWidgetRoot.statusMessage = "Typing..."
               saveDebounce.restart()
             }
