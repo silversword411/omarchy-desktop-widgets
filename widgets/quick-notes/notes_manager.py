@@ -88,8 +88,25 @@ def today():
 TASKS_NOTE_FRONTMATTER = "---\nsource: omarchy-quick-notes\n---\n"
 TASKS_NOTE_HEADER = "# Quick Notes Tasks"
 TASK_LINE_RE = re.compile(r"^\s*[-*+]\s+\[(.)\]\s*(.*)$")
-# Obsidian Tasks field markers; a field is the marker plus its value
-FIELD_RE = re.compile(r"\s*(➕|✅|🆔|📅|⏳|🛫|🔁|❌|⏫|🔼|🔽|🔺|⏬)\s*(\S+)")
+# One Obsidian Tasks field at the END of a line: a date marker with a date, the
+# id, or a bare priority marker. Fields are only read off the end, the way the
+# Tasks plugin does it, so the same symbols inside the task text ("Discuss ➕
+# budget") stay text.
+TRAILING_FIELD_RE = re.compile(
+    r"\s*(?:(➕|✅|📅|⏳|🛫|❌)\s*(\d{4}-\d{2}-\d{2})|(🆔)\s*(\S+)|(?:⏫|🔼|🔽|🔺|⏬))\s*$")
+
+def strip_trailing_fields(body, fields):
+    """Removes the fields at the end of body, recording the first value seen
+    per marker in fields. Returns what is left."""
+    while True:
+        m = TRAILING_FIELD_RE.search(body)
+        if not m:
+            return body.strip()
+        if m.group(1):
+            fields.setdefault(m.group(1), m.group(2))
+        elif m.group(3):
+            fields.setdefault(m.group(3), m.group(4))
+        body = body[:m.start()]
 
 def task_line(t):
     """One task in the Obsidian Tasks dialect. The 🆔 ties the line back to
@@ -146,15 +163,13 @@ def parse_task_line(line, known_tags):
     done = m.group(1).strip().lower() in ("x", "✓")
     body = m.group(2).strip()
     fields = {}
-    def take(fm):
-        fields.setdefault(fm.group(1), fm.group(2))
-        return ""
-    body = FIELD_RE.sub(take, body).strip()
+    body = strip_trailing_fields(body, fields)
     tag = ""
     tm = re.search(r"(?:^|\s)(#[^\s#]+)$", body)
     if tm:
         tag = tm.group(1)
-        body = body[:tm.start()].strip()
+        # Obsidian also allows the tag after the fields: "text 📅 date #tag"
+        body = strip_trailing_fields(body[:tm.start()], fields)
     elif known_tags:
         # a tag anywhere in the line, if it is one of ours
         for kt in known_tags:
@@ -194,8 +209,29 @@ def import_obsidian(data):
     tags = clean_tags(data.get("tags")) or list(DEFAULT_TAGS)
     known = [t["name"] for t in tags]
     parsed = []
+    # A line we wrote ourselves and nobody touched is that task, whatever its
+    # text looks like; only lines edited in Obsidian are parsed.
+    exported = {task_line(t): t for t in data.get("todos", [])}
+    by_text_id = {t.get("id"): t for t in data.get("todos", [])}
     for line in content.splitlines():
+        own = exported.get(line.strip())
+        if own is not None:
+            parsed.append({"id": own.get("id"), "text": own.get("text", ""), "tag": own.get("tag", ""),
+                           "done": bool(own.get("done")), "created": own.get("created"), "completed": own.get("completed")})
+            continue
         pt = parse_task_line(line, known)
+        # An edited line (ticked, retagged) that still starts with the task's
+        # text keeps that text whole, even where its end reads like a field
+        # ("Meet 📅 2026-01-01"): only what follows it is parsed.
+        own = by_text_id.get(pt["id"]) if pt else None
+        if own is not None and own.get("text"):
+            m = TASK_LINE_RE.match(line)
+            rest = m.group(2).strip()
+            if rest.startswith(own["text"]) and rest[len(own["text"]):][:1] in ("", " ", "\t"):
+                kept = parse_task_line("- [%s] x%s" % (m.group(1), rest[len(own["text"]):]), known)
+                # Words added after the text are an edit, not metadata
+                if kept and kept["text"] == "x":
+                    pt = dict(kept, text=own["text"])
         if pt and (pt["text"] or pt["id"] is not None):
             parsed.append(pt)
 
