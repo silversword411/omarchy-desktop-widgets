@@ -267,14 +267,19 @@ def load_github_cache():
 
 def save_github_cache(cache):
     # Atomic replace: several widget instances (one per monitor) can poll at once
-    tmp = f"{GITHUB_CACHE_FILE}.{os.getpid()}"
+    # mkstemp creates the file 0600 before anything is written: the cache holds
+    # private-repo PR and issue titles and falls back to world-readable /tmp.
+    tmp = None
     try:
-        with open(tmp, 'w') as f:
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(GITHUB_CACHE_FILE) + '.',
+                                   dir=os.path.dirname(GITHUB_CACHE_FILE))
+        with os.fdopen(fd, 'w') as f:
             json.dump(cache, f)
         os.replace(tmp, GITHUB_CACHE_FILE)
     except Exception:
         try:
-            os.remove(tmp)
+            if tmp:
+                os.remove(tmp)
         except Exception:
             pass
 
