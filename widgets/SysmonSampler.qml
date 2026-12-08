@@ -257,9 +257,13 @@ Item {
   property bool pendingGpuSeen: false
   property int pmonSmCol: -1
   property int pmonCmdCol: -1
+  // Both nvidia-smi streams are pinned to this one device. Unpinned, a
+  // multi-GPU machine prints a row per card: the readouts would keep whichever
+  // came last while Top GPU named a process from any of them.
+  readonly property string gpuIndex: "0"
   Process {
     id: topGpuProc
-    command: ["nvidia-smi", "pmon", "-s", "u", "-d", String(sampler.topInterval)]
+    command: ["nvidia-smi", "pmon", "-i", sampler.gpuIndex, "-s", "u", "-d", String(sampler.topInterval)]
     running: sampler.topActive
     stdout: SplitParser {
       onRead: function(line) {
@@ -306,14 +310,30 @@ Item {
   // nvidia-smi per poll costs ~15 ms of NVML init each time; this runs it once.
   Process {
     id: gpuProc
-    command: ["nvidia-smi",
+    command: ["nvidia-smi", "-i", sampler.gpuIndex,
       "--query-gpu=utilization.gpu,memory.used,memory.total",
       "--format=csv,noheader,nounits", "-lms", "2000"]
     running: true
+    // A dead stream must not leave its last reading behind: every CPU poll
+    // would record it as a fresh GPU / VRAM sample. Restart only a stream that
+    // has worked before, so a machine without NVIDIA never respawns it, and
+    // give up after gpuMaxRetries consecutive failures.
+    onExited: {
+      sampler.gpuPct = -1
+      sampler.gpuMemPct = -1
+      sampler.gpuMemUsedMb = 0
+      sampler.gpuMemTotalMb = 0
+      if (!sampler.gpuEverRead || sampler.gpuRetries >= sampler.gpuMaxRetries) return
+      gpuRetryTimer.interval = 2000 * Math.pow(2, sampler.gpuRetries)
+      sampler.gpuRetries++
+      gpuRetryTimer.restart()
+    }
     stdout: SplitParser {
       onRead: function(line) {
         const nums = String(line).trim().split(",").map(Number)
         if (nums.length === 3 && nums.every(isFinite)) {
+          sampler.gpuEverRead = true
+          sampler.gpuRetries = 0
           sampler.gpuPct = nums[0]
           sampler.gpuMemUsedMb = nums[1]
           sampler.gpuMemTotalMb = nums[2]
@@ -321,6 +341,15 @@ Item {
         }
       }
     }
+  }
+
+  property bool gpuEverRead: false
+  property int gpuRetries: 0
+  readonly property int gpuMaxRetries: 5
+  // Backoff before restarting the GPU stream: 2, 4, 8, 16, 32 s
+  Timer {
+    id: gpuRetryTimer
+    onTriggered: gpuProc.running = true
   }
 
   // Keeps running while every instance is hidden so the history stays
