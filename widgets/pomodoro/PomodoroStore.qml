@@ -62,6 +62,11 @@ Singleton {
     secondsLeft = totalSeconds
   }
 
+  function resetStreak() {
+    completedSessions = 0
+    cycleStep = 1
+  }
+
   function skipToNextSession() {
     isTimerRunning = false
     if (currentMode === "FOCUS") {

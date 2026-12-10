@@ -318,8 +318,7 @@ WidgetCard {
           cursorShape: Qt.PointingHandCursor
           onClicked: {
             pomodoroWidgetRoot.contextMenuOpen = false
-            pomodoroWidgetRoot.completedSessions = 0
-            pomodoroWidgetRoot.cycleStep = 1
+            PomodoroStore.resetStreak()
           }
         }
       }
