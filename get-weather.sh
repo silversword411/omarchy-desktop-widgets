@@ -26,22 +26,32 @@ def lock_cache():
     except Exception:
         pass
 
-def read_cache(query, max_age=CACHE_TTL):
-    """Cached result for query if younger than max_age (None = any age)."""
+def load_cache():
+    """One entry per query, so widgets for different places don't evict each
+    other: {'entries': {query: {'time', 'result'}}}"""
     try:
         with open(CACHE_FILE, 'r') as f:
             cache = json.load(f)
-        if cache.get('query') == query and (max_age is None or time.time() - cache.get('time', 0) < max_age):
-            return cache.get('result')
+        entries = cache.get('entries')
+        return entries if isinstance(entries, dict) else {}
     except Exception:
-        pass
+        return {}
+
+def read_cache(query, max_age=CACHE_TTL):
+    """Cached result for query if younger than max_age (None = any age)."""
+    entry = load_cache().get(query)
+    if entry and (max_age is None or time.time() - entry.get('time', 0) < max_age):
+        return entry.get('result')
     return None
 
 def write_cache(query, result):
+    entries = load_cache()
+    entries[query] = {'time': time.time(), 'result': result}
+    entries = {k: v for k, v in entries.items() if time.time() - v.get('time', 0) < 86400}
     tmp = f"{CACHE_FILE}.{os.getpid()}"
     try:
         with open(tmp, 'w') as f:
-            json.dump({'query': query, 'time': time.time(), 'result': result}, f)
+            json.dump({'entries': entries}, f)
         os.replace(tmp, CACHE_FILE)
     except Exception:
         try:
@@ -66,10 +76,49 @@ def get_weather_icon(code, is_night):
     else:
         return "\uf186" if is_night else "\uf185"
 
+def solar_hour(lon):
+    """The hour of the day at a longitude, by the sun (15 degrees an hour).
+    wttr.in does not say the place's time zone; this is within an hour or two
+    of its clock, which is enough to tell day from night."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    return int((now.hour + now.minute / 60 + lon / 15) % 24)
+
+def location_arg():
+    """--location NAME: a place of the widget's own, instead of Omarchy's"""
+    args = sys.argv[1:]
+    for i, a in enumerate(args):
+        if a == '--location' and i + 1 < len(args):
+            return args[i + 1].strip()[:80]
+        if a.startswith('--location='):
+            return a.split('=', 1)[1].strip()[:80]
+    return ''
+
+
+def coords_arg():
+    """--coords LAT,LON: the place the Location field resolved, so the forecast
+    is for exactly that spot instead of a fresh guess at the name"""
+    args = sys.argv[1:]
+    raw = ''
+    for i, a in enumerate(args):
+        if a == '--coords' and i + 1 < len(args):
+            raw = args[i + 1]
+        elif a.startswith('--coords='):
+            raw = a.split('=', 1)[1]
+    try:
+        lat, lon = (float(x) for x in raw.split(',', 1))
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            return lat, lon
+    except Exception:
+        pass
+    return None, None
+
 def get_weather():
     lat = None
     lon = None
-    name = ""
+    name = location_arg()
+    own_place = bool(name)
+    if name:
+        lat, lon = coords_arg()
 
     # 1. Read Omarchy weather settings file
     settings_paths = [
@@ -77,7 +126,7 @@ def get_weather():
         os.path.expanduser("~/.config/omarchy/weather.json")
     ]
 
-    for p in settings_paths:
+    for p in ([] if name else settings_paths):
         if os.path.exists(p):
             try:
                 with open(p, "r") as f:
@@ -135,6 +184,12 @@ def get_weather():
             desc = curr.get("weatherDesc", [{}])[0].get("value", "").strip()
 
             hour = datetime.datetime.now().hour
+            if own_place:
+                # The widget's own place may be in another time zone
+                try:
+                    hour = solar_hour(float(lon if lon is not None else data["nearest_area"][0]["longitude"]))
+                except Exception:
+                    pass
             is_night = hour < 6 or hour >= 20
             icon = get_weather_icon(code, is_night)
 

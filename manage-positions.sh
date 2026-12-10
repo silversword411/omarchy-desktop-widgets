@@ -513,6 +513,49 @@ def sync_git_settings(data, backup_or_prof=None):
         data['git_active_repo'] = act
         git_ws['active_repo'] = act
 
+def reserved_instance_ids(settings):
+    """Every copy id that is in use or that a saved preset or the layout backup
+    still names. A new copy must not take one of these: a preset keeps its
+    copies' settings by id, and applying it would write the old copy's
+    settings (its town) over a new one that reused the number."""
+    ids = set(i for i in settings.get('widget_instances', []) if isinstance(i, str))
+    layouts = [settings, settings.get('saved_layout')]
+    profs = settings.get('layout_profiles')
+    if isinstance(profs, dict):
+        layouts.extend(profs.values())
+    for layout in layouts:
+        if not isinstance(layout, dict):
+            continue
+        groups = [layout.get('enabled_widgets'), layout.get('positions'), layout.get('widget_settings')]
+        for key in ('monitor_enabled_widgets', 'monitor_positions'):
+            per_monitor = layout.get(key)
+            if isinstance(per_monitor, dict):
+                groups.extend(per_monitor.values())
+        for group in groups:
+            if isinstance(group, (list, dict)):
+                ids.update(w for w in group if isinstance(w, str) and ':' in w)
+    return ids
+
+def adopt_instances(settings):
+    """Register every enabled widget copy ("weather:2") as an instance. A preset
+    lists the copies it was saved with in its enabled lists; one that has been
+    removed since is not in widget_instances any more, and the shell only
+    builds the copies named there, so the preset would come back without it."""
+    instances = [i for i in settings.get('widget_instances', []) if isinstance(i, str)]
+    lists = [settings.get('enabled_widgets')]
+    mew = settings.get('monitor_enabled_widgets')
+    if isinstance(mew, dict):
+        lists.extend(mew.values())
+    for ids in lists:
+        for wid in ids if isinstance(ids, list) else []:
+            if not isinstance(wid, str) or wid in instances:
+                continue
+            base, sep, num = wid.partition(':')
+            if base and sep and num.isdigit():
+                instances.append(wid)
+    settings['widget_instances'] = instances
+
+
 def save_settings(data):
     # Write a temp file and rename it over the state file, so a concurrent
     # reader sees either the old or the new settings, never a half-written file.
@@ -916,10 +959,12 @@ def main():
                 if single_monitor:
                     settings['monitor_positions'].pop(single_monitor, None)
                     settings['monitor_enabled_widgets'].pop(single_monitor, None)
+            adopt_instances(settings)
             save_settings(settings)
             print(json.dumps({
                 "status": "profile_switched",
                 "active_profile": target_name,
+                "widget_instances": settings['widget_instances'],
                 "positions": settings['positions'],
                 "enabled_widgets": settings['enabled_widgets'],
                 "widget_settings": settings.get('widget_settings', {}),
@@ -1076,9 +1121,11 @@ def main():
                 sync_git_settings(settings, profs[name])
                 settings['monitor_positions'] = copy.deepcopy(profs[name]['monitor_positions'])
                 settings['monitor_enabled_widgets'] = copy.deepcopy(profs[name]['monitor_enabled_widgets'])
+                adopt_instances(settings)
                 save_settings(settings)
                 print(json.dumps({
                     "status": "imported",
+                    "widget_instances": settings['widget_instances'],
                     "name": name,
                     "path": src_path,
                     "positions": settings['positions'],
@@ -1117,6 +1164,79 @@ def main():
         settings['enabled_widgets'] = enabled
         save_settings(settings)
         print(json.dumps({"status": "custom_removed", "id": target, "custom_widgets": customs}))
+    elif action == 'add_instance' and len(sys.argv) >= 3:
+        # Another copy of a built-in widget ("weather_graph:2"), with its own
+        # settings and position. Enabled right away, on the given monitor when
+        # there is one.
+        base = sys.argv[2]
+        monitor = sys.argv[3] if len(sys.argv) >= 4 and sys.argv[3] else None
+        # What the monitor shows now, from the shell. Without it a monitor that
+        # had no list of its own (widgets shown through the fallbacks) would get
+        # one holding only the new copy, hiding everything else there.
+        shown = None
+        if len(sys.argv) >= 5:
+            try:
+                parsed = json.loads(sys.argv[4])
+                if isinstance(parsed, list):
+                    shown = [w for w in parsed if isinstance(w, str)]
+            except Exception:
+                pass
+        instances = [i for i in settings.get('widget_instances', []) if isinstance(i, str)]
+        taken = reserved_instance_ids(settings)
+        n = 2
+        while f"{base}:{n}" in taken:
+            n += 1
+        widget_id = f"{base}:{n}"
+        instances.append(widget_id)
+        settings['widget_instances'] = instances
+        if monitor:
+            mew = settings.get('monitor_enabled_widgets')
+            if not isinstance(mew, dict):
+                mew = {}
+            m_list = shown if shown is not None else list(mew.get(monitor, []))
+            if widget_id not in m_list:
+                m_list.append(widget_id)
+            mew[monitor] = m_list
+            settings['monitor_enabled_widgets'] = mew
+        else:
+            enabled = list(settings.get('enabled_widgets', []))
+            if widget_id not in enabled:
+                enabled.append(widget_id)
+            settings['enabled_widgets'] = enabled
+        save_settings(settings)
+        print(json.dumps({
+            "status": "instance_added",
+            "id": widget_id,
+            "widget_instances": instances,
+            "enabled_widgets": settings.get('enabled_widgets', []),
+            "monitor_enabled_widgets": settings.get('monitor_enabled_widgets', {})
+        }))
+    elif action == 'remove_instance' and len(sys.argv) >= 3:
+        # Drop the copy everywhere: instance list, enabled lists, positions,
+        # settings and stack order
+        target = sys.argv[2]
+        settings['widget_instances'] = [i for i in settings.get('widget_instances', []) if i != target]
+        settings['enabled_widgets'] = [e for e in settings.get('enabled_widgets', []) if e != target]
+        mew = settings.get('monitor_enabled_widgets')
+        if isinstance(mew, dict):
+            for m in mew:
+                mew[m] = [e for e in mew[m] if e != target]
+        settings.get('positions', {}).pop(target, None)
+        mpos = settings.get('monitor_positions')
+        if isinstance(mpos, dict):
+            for m in mpos.values():
+                if isinstance(m, dict):
+                    m.pop(target, None)
+        settings.get('widget_settings', {}).pop(target, None)
+        settings['stack_order'] = [e for e in settings.get('stack_order', []) if e != target]
+        save_settings(settings)
+        print(json.dumps({
+            "status": "instance_removed",
+            "id": target,
+            "widget_instances": settings['widget_instances'],
+            "enabled_widgets": settings['enabled_widgets'],
+            "monitor_enabled_widgets": settings.get('monitor_enabled_widgets', {})
+        }))
     elif action == 'pick_widget_dialog':
         try:
             picked = pick_file_dialog(title='Import Custom QML Widget', extensions='qml')
@@ -1212,11 +1332,14 @@ def main():
                 settings['git_active_repo'] = current_git_active
             sync_git_settings(settings)
             reverted = False
+        # The restored lists may name a copy that has been removed since
+        adopt_instances(settings)
         save_settings(settings)
         print(json.dumps({
             "status": "reset",
             "reverted_to_saved": reverted,
             "has_saved_layout": bool(saved),
+            "widget_instances": settings['widget_instances'],
             "positions": settings['positions'],
             "enabled_widgets": settings['enabled_widgets'],
             "widget_settings": settings.get('widget_settings', {}),
@@ -1266,7 +1389,8 @@ def main():
             "appearance": settings.get('appearance', DEFAULT_APPEARANCE),
             "monitor_positions": settings.get('monitor_positions', {}),
             "monitor_enabled_widgets": settings.get('monitor_enabled_widgets', {}),
-            "stack_order": settings.get('stack_order', [])
+            "stack_order": settings.get('stack_order', []),
+            "widget_instances": settings.get('widget_instances', [])
         }))
 
 if __name__ == '__main__':

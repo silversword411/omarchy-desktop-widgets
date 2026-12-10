@@ -101,7 +101,8 @@ QtObject {
       icon: "\uf185",
       badge: "Live",
       description: "Current temperature, atmospheric conditions, and 3-day forecast with °F/°C switching.",
-      componentUrl: Qt.resolvedUrl("WeatherWidget.qml")
+      componentUrl: Qt.resolvedUrl("WeatherWidget.qml"),
+      multi: true
     },
     {
       id: "weather_graph",
@@ -110,7 +111,8 @@ QtObject {
       icon: "\uf201",
       badge: "7-Day",
       description: "Week of daily lows and highs as a band shaded from light blue (cold) to red (hot), with a bar per day for the chance of precipitation.",
-      componentUrl: Qt.resolvedUrl("weather-graph/WeatherGraphWidget.qml")
+      componentUrl: Qt.resolvedUrl("weather-graph/WeatherGraphWidget.qml"),
+      multi: true
     },
     {
       id: "app_launcher",
@@ -178,9 +180,31 @@ QtObject {
   ]
 
   property var customWidgets: []
+  // Extra copies of `multi` built-ins, as "<base id>:<n>" (state: widget_instances)
+  property var instanceIds: []
+
+  function baseId(id) {
+    var i = String(id).indexOf(":")
+    return i === -1 ? String(id) : String(id).slice(0, i)
+  }
 
   readonly property var allWidgets: {
     var list = [].concat(builtins)
+    for (var n = 0; n < instanceIds.length; n++) {
+      var instId = String(instanceIds[n])
+      var sep = instId.indexOf(":")
+      var num = sep === -1 ? 0 : parseInt(instId.slice(sep + 1))
+      var base = null
+      for (var b = 0; b < builtins.length; b++) {
+        if (builtins[b].id === baseId(instId) && builtins[b].multi) base = builtins[b]
+      }
+      if (!base || !(num >= 2)) continue
+      list.push(Object.assign({}, base, {
+        id: instId,
+        name: base.name + " " + num,
+        instance: num
+      }))
+    }
     for (var i = 0; i < customWidgets.length; i++) {
       var c = customWidgets[i]
       list.push({

@@ -7,6 +7,8 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
+import "../shared"
+
 WidgetCard {
   id: weatherWidgetRoot
 
@@ -27,11 +29,42 @@ WidgetCard {
 
   // 🌡️ Preference settings
   property bool useCelsius: false
+  // A place of this widget's own ("" = Omarchy's weather panel location),
+  // with the coordinates the Location field resolved it to
+  property string location: ""
+  property real locationLat: NaN
+  property real locationLon: NaN
+  readonly property bool hasCoords: isFinite(locationLat) && isFinite(locationLon)
+
+  function setLocation(label, lat, lon) {
+    label = String(label || "").trim().slice(0, 80)
+    var la = (label && typeof lat === "number" && isFinite(lat)) ? lat : NaN
+    var lo = (label && typeof lon === "number" && isFinite(lon)) ? lon : NaN
+    if (label === location && ((isNaN(la) && isNaN(locationLat)) || la === locationLat) && ((isNaN(lo) && isNaN(locationLon)) || lo === locationLon)) return
+    location = label
+    locationLat = la
+    locationLon = lo
+    saveSettings({ location: label, locationLat: isNaN(la) ? null : la, locationLon: isNaN(lo) ? null : lo })
+    fetchWeather(true)
+  }
 
   function applySavedSettings() {
     var c = getSetting("useCelsius", undefined)
     if (c !== undefined) {
       useCelsius = Boolean(c)
+    }
+    var loc = String(getSetting("location", "") || "").trim().slice(0, 80)
+    var la = Number(getSetting("locationLat", NaN)), lo = Number(getSetting("locationLon", NaN))
+    if (!loc || !isFinite(la) || !isFinite(lo)) { la = NaN; lo = NaN }
+    if (loc !== location || !((isNaN(la) && isNaN(locationLat)) || la === locationLat) || !((isNaN(lo) && isNaN(locationLon)) || lo === locationLon)) {
+      location = loc
+      locationLat = la
+      locationLon = lo
+      // Settings arrive after the first poll has started; that poll was for
+      // the wrong place, so follow it with one for this one. Not forced: the
+      // scripts cache per place, and the copies on other monitors share it.
+      if (isLoading) pendingFetch = true
+      else fetchWeather()
     }
   }
 
@@ -69,26 +102,53 @@ WidgetCard {
   // force (manual refresh) bypasses the script's shared 5-minute cache. A forced
   // request that arrives mid-poll is queued for that poll's exit, not dropped.
   property bool pendingForce: false
+  // A plain (cached) fetch to run when the current poll exits
+  property bool pendingFetch: false
+  // The place the running poll asked about; its answer is dropped when the
+  // widget's place has changed since
+  readonly property string placeKey: location + "|" + locationLat + "|" + locationLon
+  property string polledPlace: ""
+  // The reading on screen is the old place's. Dropped at once, so a fetch
+  // that fails for the new place does not leave the old town's weather up.
+  onPlaceKeyChanged: {
+    locationName = location || "Weather"
+    tempF = "--"
+    tempC = "--"
+    feelsLikeF = "--"
+    feelsLikeC = "--"
+    humidity = "--"
+    windF = "--"
+    windC = "--"
+    conditionDesc = "Loading..."
+    weatherIcon = "\uf0c2"
+    isNight = false
+    forecastList = []
+  }
   function fetchWeather(force) {
     if (weatherProc.running) {
       if (force) pendingForce = true
       return
     }
+    polledPlace = placeKey
     isLoading = true
-    if (force) weatherProc.command = [weatherWidgetRoot.weatherScriptPath, "--refresh"]
+    var args = [weatherWidgetRoot.weatherScriptPath]
+    if (weatherWidgetRoot.location) {
+      args.push("--location", weatherWidgetRoot.location)
+      if (weatherWidgetRoot.hasCoords) args.push("--coords", weatherWidgetRoot.locationLat + "," + weatherWidgetRoot.locationLon)
+    }
+    if (force) args.push("--refresh")
+    weatherProc.command = args
     weatherProc.running = true
   }
 
   Process {
     id: weatherProc
-    command: [weatherWidgetRoot.weatherScriptPath]
     running: false
-    // --refresh is a one-shot request; later polls must run without it
-    onStarted: command = [weatherWidgetRoot.weatherScriptPath]
     stdout: SplitParser {
       onRead: function(line) {
         var str = String(line).trim()
         if (!str) return
+        if (weatherWidgetRoot.polledPlace !== weatherWidgetRoot.placeKey) return
         try {
           var data = JSON.parse(str)
           if (data.status === "ok") {
@@ -104,6 +164,10 @@ WidgetCard {
             weatherWidgetRoot.weatherIcon = data.icon || "\uf0c2"
             weatherWidgetRoot.isNight = Boolean(data.isNight)
             weatherWidgetRoot.forecastList = Array.isArray(data.forecast) ? data.forecast : []
+          } else if (weatherWidgetRoot.tempF === "--") {
+            // No reading and nothing cached for this place ("fallback" is the
+            // script's made-up placeholder, never shown)
+            weatherWidgetRoot.conditionDesc = "Weather unavailable"
           }
         } catch (e) {
           console.warn("[WeatherWidget] Parse error:", e)
@@ -113,9 +177,11 @@ WidgetCard {
     }
     onExited: {
       weatherWidgetRoot.isLoading = false
-      if (weatherWidgetRoot.pendingForce) {
+      var forced = weatherWidgetRoot.pendingForce
+      if (forced || weatherWidgetRoot.pendingFetch) {
         weatherWidgetRoot.pendingForce = false
-        weatherWidgetRoot.fetchWeather(true)
+        weatherWidgetRoot.pendingFetch = false
+        weatherWidgetRoot.fetchWeather(forced)
       }
     }
   }
@@ -269,6 +335,12 @@ WidgetCard {
           }
         }
       }
+
+      MenuLocationField {
+        card: weatherWidgetRoot
+        value: weatherWidgetRoot.location
+        onCommitted: function(label, lat, lon) { weatherWidgetRoot.setLocation(label, lat, lon) }
+      }
     }
   }
 
@@ -294,6 +366,7 @@ WidgetCard {
 
       Text {
         Layout.fillWidth: true
+        textFormat: Text.PlainText
         text: weatherWidgetRoot.locationName
         font.family: Style.font.family
         font.pixelSize: 13
@@ -477,6 +550,7 @@ WidgetCard {
 
         Text {
           anchors.centerIn: parent
+          textFormat: Text.PlainText
           text: weatherWidgetRoot.weatherIcon
           font.family: Style.font.family
           font.pixelSize: 38
@@ -500,6 +574,7 @@ WidgetCard {
           Text {
             id: tempText
             anchors.fill: parent
+            textFormat: Text.PlainText
             text: weatherWidgetRoot.useCelsius ? weatherWidgetRoot.tempC : weatherWidgetRoot.tempF
             font.family: Style.font.family
             font.pixelSize: 30
@@ -517,6 +592,7 @@ WidgetCard {
 
         Text {
           Layout.fillWidth: true
+          textFormat: Text.PlainText
           text: weatherWidgetRoot.conditionDesc
           font.family: Style.font.family
           font.pixelSize: 13
@@ -552,6 +628,7 @@ WidgetCard {
             color: Commons.Color.accent
           }
           Text {
+            textFormat: Text.PlainText
             text: weatherWidgetRoot.useCelsius ? weatherWidgetRoot.feelsLikeC : weatherWidgetRoot.feelsLikeF
             font.family: Style.font.family
             font.pixelSize: 11
@@ -580,6 +657,7 @@ WidgetCard {
             color: "#60A5FA"
           }
           Text {
+            textFormat: Text.PlainText
             text: weatherWidgetRoot.humidity
             font.family: Style.font.family
             font.pixelSize: 11
@@ -608,6 +686,7 @@ WidgetCard {
             color: "#94A3B8"
           }
           Text {
+            textFormat: Text.PlainText
             text: weatherWidgetRoot.useCelsius ? weatherWidgetRoot.windC : weatherWidgetRoot.windF
             font.family: Style.font.family
             font.pixelSize: 11
@@ -643,6 +722,7 @@ WidgetCard {
 
             Text {
               Layout.alignment: Qt.AlignHCenter
+              textFormat: Text.PlainText
               text: modelData.day || "--"
               font.family: Style.font.family
               font.pixelSize: 10
@@ -652,6 +732,7 @@ WidgetCard {
 
             Text {
               Layout.alignment: Qt.AlignHCenter
+              textFormat: Text.PlainText
               text: modelData.icon || "\uf0c2"
               font.family: Style.font.family
               font.pixelSize: 14
@@ -660,6 +741,7 @@ WidgetCard {
 
             Text {
               Layout.alignment: Qt.AlignHCenter
+              textFormat: Text.PlainText
               text: weatherWidgetRoot.useCelsius ? (modelData.maxC + "/" + modelData.minC) : (modelData.maxF + "/" + modelData.minF)
               font.family: Style.font.family
               font.pixelSize: 10

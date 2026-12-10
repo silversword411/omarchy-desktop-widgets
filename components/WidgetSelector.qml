@@ -450,6 +450,87 @@ Item {
 
                     Item { Layout.fillWidth: true }
 
+                    // Multi-instance widgets: add another copy (for a second location)
+                    Rectangle {
+                      visible: Boolean(isAdded && modelData.multi && !modelData.instance && rootRef && typeof rootRef.addWidgetInstance === "function")
+                      implicitWidth: anotherBtnText.implicitWidth + 20
+                      implicitHeight: 26
+                      radius: 13
+                      color: anotherMouse.containsMouse ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.25) : Util.alpha(Commons.Color.foreground, 0.1)
+                      border.color: anotherMouse.containsMouse ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.2)
+                      border.width: 1
+
+                      RowLayout {
+                        id: anotherBtnText
+                        anchors.centerIn: parent
+                        spacing: Style.space(4)
+
+                        Text {
+                          text: "\uf067"
+                          font.family: Style.font.family
+                          font.pixelSize: 10
+                          color: Commons.Color.accent
+                        }
+                        Text {
+                          text: "Another"
+                          font.family: Style.font.family
+                          font.pixelSize: 11
+                          font.weight: Font.Bold
+                          color: Commons.Color.foreground
+                        }
+                      }
+
+                      MouseArea {
+                        id: anotherMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: rootRef.addWidgetInstance(modelData.id, selectorRoot.targetMonitorName)
+                      }
+                    }
+
+                    // A copy that is on no monitor's desktop: delete it for
+                    // good (settings and position too). One still shown on
+                    // another monitor is taken off there first.
+                    Rectangle {
+                      visible: Boolean(!isAdded && modelData.instance && rootRef && typeof rootRef.removeWidgetInstance === "function"
+                        && typeof rootRef.isWidgetShownAnywhere === "function" && !rootRef.isWidgetShownAnywhere(modelData.id))
+                      implicitWidth: deleteBtnText.implicitWidth + 20
+                      implicitHeight: 26
+                      radius: 13
+                      color: deleteMouse.containsMouse ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.25) : Util.alpha(Commons.Color.foreground, 0.1)
+                      border.color: deleteMouse.containsMouse ? Commons.Color.urgent : Util.alpha(Commons.Color.foreground, 0.2)
+                      border.width: 1
+
+                      RowLayout {
+                        id: deleteBtnText
+                        anchors.centerIn: parent
+                        spacing: Style.space(4)
+
+                        Text {
+                          text: "\uf1f8"
+                          font.family: Style.font.family
+                          font.pixelSize: 10
+                          color: deleteMouse.containsMouse ? Commons.Color.urgent : Commons.Color.foreground
+                        }
+                        Text {
+                          text: "Delete"
+                          font.family: Style.font.family
+                          font.pixelSize: 11
+                          font.weight: Font.Bold
+                          color: deleteMouse.containsMouse ? Commons.Color.urgent : Commons.Color.foreground
+                        }
+                      }
+
+                      MouseArea {
+                        id: deleteMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: rootRef.removeWidgetInstance(modelData.id)
+                      }
+                    }
+
                     Rectangle {
                       implicitWidth: actionBtnText.implicitWidth + 20
                       implicitHeight: 26
@@ -483,6 +564,8 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        // Removing a copy only takes it off this monitor, like any
+                        // widget; Delete (above) is what erases it
                         onClicked: {
                           if (rootRef && rootRef.toggleWidgetEnabled) {
                             rootRef.toggleWidgetEnabled(modelData.id, !isAdded, selectorRoot.targetMonitorName)

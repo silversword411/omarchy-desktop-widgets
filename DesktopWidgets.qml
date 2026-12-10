@@ -43,12 +43,10 @@ Item {
   // keystrokes used to go to the previous window. A focus grab asks Hyprland
   // to route the keyboard to the window outright, and clearing it (a click
   // anywhere else) drops the request again.
-  onKeyboardFocusRequestedChanged: { console.log("[kbfocus]", Date.now(), "root.requested =", keyboardFocusRequested, "window =", keyboardFocusWindow); console.trace() } // TEMP kbfocus
   HyprlandFocusGrab {
     active: root.keyboardFocusRequested
     windows: root.keyboardFocusWindow ? [root.keyboardFocusWindow] : desktopVariants.instances
-    onActiveChanged: console.log("[kbfocus]", Date.now(), "grab.active =", active) // TEMP kbfocus
-    onCleared: { console.log("[kbfocus]", Date.now(), "grab CLEARED by compositor"); root.keyboardFocusRequested = false } // TEMP kbfocus (log only)
+    onCleared: root.keyboardFocusRequested = false
   }
   readonly property string autoHideMode: (root.appearance && root.appearance.auto_hide_mode) ? root.appearance.auto_hide_mode : "tiled"
   property bool menuOpenRequested: false
@@ -183,7 +181,8 @@ Item {
           var res = JSON.parse(String(line).trim())
           if (res.positions) root.widgetPositions = res.positions
           if (Array.isArray(res.enabled_widgets)) root.enabledWidgets = res.enabled_widgets
-          if (Array.isArray(res.custom_widgets)) widgetRegistry.customWidgets = res.custom_widgets
+          if (Array.isArray(res.custom_widgets) && JSON.stringify(res.custom_widgets) !== JSON.stringify(widgetRegistry.customWidgets)) widgetRegistry.customWidgets = res.custom_widgets
+          if (Array.isArray(res.widget_instances)) root.setInstanceIds(res.widget_instances)
           if (res.widget_settings) {
             root.widgetSettings = res.widget_settings
             root.settingsReady = true
@@ -377,6 +376,21 @@ Item {
       if (root.isWidgetActiveOnMonitor(all[i].id, mName)) list.push(all[i].id)
     }
     return list
+  }
+
+  // On any monitor's desktop, the unplugged ones that still have a layout
+  // included. A copy that is shown somewhere must not be deleted from another
+  // monitor's selector.
+  function isWidgetShownAnywhere(id) {
+    var screens = Quickshell.screens
+    for (var i = 0; screens && i < screens.length; i++) {
+      if (root.isWidgetActiveOnMonitor(id, screens[i].name)) return true
+    }
+    var mew = root.monitorEnabledWidgets
+    for (var m in mew) {
+      if (Array.isArray(mew[m]) && mew[m].indexOf(id) !== -1) return true
+    }
+    return false
   }
 
   function toggleWidgetEnabled(id, enable, monitorName) {
@@ -656,6 +670,70 @@ Item {
     }
   }
 
+  // Another copy of a multi-instance widget (weather for a second city). The
+  // script picks the id; the result adds it to the registry and enables it.
+  function addWidgetInstance(baseId, monitorName) {
+    if (instanceProc.running) return
+    var screens = Quickshell.screens
+    var mon = (screens && screens.length > 1 && monitorName) ? monitorName : ""
+    var args = [root.manageScriptPath, "add_instance", baseId, mon]
+    // Seeds the monitor's first explicit list, as toggleWidgetEnabled does
+    if (mon) args.push(JSON.stringify(root.effectiveMonitorWidgets(mon)))
+    instanceProc.command = args
+    instanceProc.running = true
+  }
+
+  // The registry's list is the model every widget is built from, and a new
+  // array rebuilds them all even when it lists the same copies (every load
+  // and preset switch sends one). Only a changed list is assigned.
+  function setInstanceIds(ids) {
+    if (JSON.stringify(ids) !== JSON.stringify(widgetRegistry.instanceIds)) widgetRegistry.instanceIds = ids
+  }
+
+  function removeWidgetInstance(id) {
+    if (instanceProc.running) return
+    instanceProc.command = [root.manageScriptPath, "remove_instance", id]
+    instanceProc.running = true
+  }
+
+  // The script has dropped the copy from the state file; drop it here too, or
+  // the next copy to reuse the id inherits its settings and position and the
+  // next save writes them back.
+  function forgetWidget(id) {
+    var ws = Object.assign({}, root.widgetSettings)
+    delete ws[id]
+    root.widgetSettings = ws
+    var p = Object.assign({}, root.widgetPositions)
+    delete p[id]
+    root.widgetPositions = p
+    var mp = {}
+    for (var m in root.monitorPositions) {
+      var perMonitor = Object.assign({}, root.monitorPositions[m])
+      delete perMonitor[id]
+      mp[m] = perMonitor
+    }
+    root.monitorPositions = mp
+    root.widgetStackOrder = root.widgetStackOrder.filter(function(w) { return w !== id })
+  }
+
+  Process {
+    id: instanceProc
+    running: false
+    stdout: SplitParser {
+      onRead: function(line) {
+        try {
+          var res = JSON.parse(String(line).trim())
+          if (res.status !== "instance_added" && res.status !== "instance_removed") return
+          if (Array.isArray(res.enabled_widgets)) root.enabledWidgets = res.enabled_widgets
+          root.monitorEnabledWidgets = (res.monitor_enabled_widgets && typeof res.monitor_enabled_widgets === "object") ? res.monitor_enabled_widgets : ({})
+          if (Array.isArray(res.widget_instances)) root.setInstanceIds(res.widget_instances)
+          if (res.status === "instance_added") root.raiseWidget(res.id)
+          else root.forgetWidget(res.id)
+        } catch (e) {}
+      }
+    }
+  }
+
   Process {
     id: switchProfileProc
     running: false
@@ -665,6 +743,8 @@ Item {
           var res = JSON.parse(String(line).trim())
           if (res.status === "profile_switched") {
             root.activeProfile = res.active_profile
+            // Before the enabled lists: a copy the preset brings back must exist to be shown
+            if (Array.isArray(res.widget_instances)) root.setInstanceIds(res.widget_instances)
             if (res.positions) root.widgetPositions = res.positions
             if (Array.isArray(res.enabled_widgets)) root.enabledWidgets = res.enabled_widgets
             if (res.widget_settings) root.widgetSettings = res.widget_settings
@@ -736,6 +816,7 @@ Item {
           var res = JSON.parse(String(line).trim())
           if (res.status === "imported") {
             root.activeProfile = res.name
+            if (Array.isArray(res.widget_instances)) root.setInstanceIds(res.widget_instances)
             if (res.positions) root.widgetPositions = res.positions
             if (Array.isArray(res.enabled_widgets)) root.enabledWidgets = res.enabled_widgets
             if (res.widget_settings) root.widgetSettings = res.widget_settings
@@ -791,6 +872,8 @@ Item {
       onRead: function(line) {
         try {
           var res = JSON.parse(String(line).trim())
+          // Before the enabled lists: a copy the saved layout brings back must exist to be shown
+          if (Array.isArray(res.widget_instances)) root.setInstanceIds(res.widget_instances)
           if (res.positions !== undefined) root.widgetPositions = res.positions
           if (Array.isArray(res.enabled_widgets)) root.enabledWidgets = res.enabled_widgets
           if (res.widget_settings) root.widgetSettings = res.widget_settings
@@ -1778,8 +1861,10 @@ Item {
                 }
               }
 
-              property real defaultX: item && item.defaultX !== undefined ? item.defaultX : Style.space(24)
-              property real defaultY: item && item.defaultY !== undefined ? item.defaultY : Style.space(64)
+              // Copies of a widget start a step down-right of the original
+              readonly property real instanceShift: modelData.instance ? (modelData.instance - 1) * 40 : 0
+              property real defaultX: (item && item.defaultX !== undefined ? item.defaultX : Style.space(24)) + instanceShift
+              property real defaultY: (item && item.defaultY !== undefined ? item.defaultY : Style.space(64)) + instanceShift
               property bool isDragging: item && item.isDragging ? true : false
 
               readonly property string monitorName: desktopWindow.monitorName
