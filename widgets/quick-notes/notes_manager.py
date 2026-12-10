@@ -233,12 +233,35 @@ def import_obsidian(data):
     # text looks like; only lines edited in Obsidian are parsed.
     exported = {task_line(t): t for t in data.get("todos", [])}
     by_text_id = {t.get("id"): t for t in data.get("todos", [])}
+    # What follows the checkbox on a line we wrote, ticked or not. A line that
+    # starts with one and goes on is that task with words added after the 🆔,
+    # which the end-anchored field parser would no longer find.
+    own_bodies = {}
+    for t in data.get("todos", []):
+        for variant in (t, dict(t, done=not t.get("done"))):
+            own_bodies[TASK_LINE_RE.match(task_line(variant)).group(2).strip()] = t
     for line in content.splitlines():
         own = exported.get(line.strip())
         if own is not None:
             parsed.append({"id": own.get("id"), "text": own.get("text", ""), "tag": own.get("tag", ""),
                            "done": bool(own.get("done")), "created": own.get("created"), "completed": own.get("completed")})
             continue
+        lm = TASK_LINE_RE.match(line)
+        if lm:
+            rest = lm.group(2).strip()
+            appended = None
+            for body, t in own_bodies.items():
+                extra = rest[len(body):]
+                if rest.startswith(body) and extra[:1] in (" ", "\t") and extra.strip():
+                    appended = (t, parse_task_line("- [%s] %s" % (lm.group(1), extra), known))
+                    break
+            if appended and appended[1]:
+                own, added = appended
+                text = (own.get("text", "") + " " + added["text"]).strip()
+                parsed.append({"id": own.get("id"), "text": text, "tag": added["tag"] or own.get("tag", ""),
+                               "done": added["done"], "created": own.get("created"),
+                               "completed": added["completed"] or own.get("completed")})
+                continue
         pt = parse_task_line(line, known)
         # An edited line (ticked, retagged) that still starts with the task's
         # text keeps that text whole, even where its end reads like a field
